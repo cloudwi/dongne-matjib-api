@@ -55,9 +55,17 @@ class PartyService(
     private val notifications: NotificationService
 ) {
     @Transactional(readOnly = true)
-    fun list(limit: Int, query: String?): List<PartyResponse> = parties.findUpcoming(LocalDateTime.now(ZoneOffset.UTC),
-        query?.trim()?.lowercase() ?: "", PageRequest.of(0, limit.coerceIn(1, 100)))
-        .map { response(it, false) }
+    fun list(limit: Int, query: String?, category: String? = null, startsBefore: OffsetDateTime? = null,
+             availableOnly: Boolean = false, page: Int = 0): List<PartyResponse> {
+        val categoryFilter = category?.trim()?.uppercase() ?: ""
+        require(categoryFilter.isEmpty() || categoryFilter.matches(Regex("[A-Z_]{2,30}"))) { "활동 종류를 확인해주세요" }
+        require(page in 0..10000) { "페이지 번호를 확인해주세요" }
+        return parties.findUpcoming(
+            LocalDateTime.now(ZoneOffset.UTC), query?.trim()?.lowercase() ?: "", categoryFilter,
+            startsBefore?.withOffsetSameInstant(ZoneOffset.UTC)?.toLocalDateTime() ?: LocalDateTime.of(9999, 12, 31, 23, 59),
+            availableOnly, PageRequest.of(page, limit.coerceIn(1, 100))
+        ).map { response(it, false) }
+    }
 
     @Transactional(readOnly = true)
     fun detail(id: Long, viewerId: Long?): PartyResponse = response(find(id), true, viewerId)

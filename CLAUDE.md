@@ -32,3 +32,12 @@ Spring Boot 4, Kotlin, PostgreSQL, Flyway 기반의 장소별 파티 모집 API.
 - Solapi 발송에는 `SOLAPI_API_KEY`, `SOLAPI_API_SECRET`, `SOLAPI_SENDER`가 필요하다.
 - `./gradlew test`는 Testcontainers PostgreSQL에서 마이그레이션과 파티 흐름을 검증한다.
 - 운영 API는 Render에서 배포한다. 배포 후 `/health`와 파티 공개 API를 확인한다.
+
+## Party database rebuild
+
+- Empty databases start with B49 (ten party-service tables), then apply V50. Existing databases retain their history and apply V50 only.
+- Core relations are users, parties, and party_members. A party stores its venue snapshot. The host counts toward capacity but is not a party_members row.
+- Party states: OPEN/CANCELLED. Member states: PENDING/APPROVED/REJECTED/WITHDRAWN. Database constraints enforce duplicate applications, valid states, coordinates, capacity, and verification counters.
+- Stop the API before executing ops/reset-party-db.sql against the selected Wish Map database. It removes application public tables and Flyway history; the next API startup rebuilds them. Supabase-managed schemas are excluded.
+- Fresh database app-version defaults are 2.0.0 with forced updates disabled until the store release is verified.
+- PartyDatabaseIT covers fresh migrations, V49 upgrades, integrity constraints, account-deletion cascades, and rebuilding after a reset.

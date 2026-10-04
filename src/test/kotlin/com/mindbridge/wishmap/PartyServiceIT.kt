@@ -39,4 +39,28 @@ class PartyServiceIT : IntegrationTest() {
         assertEquals(2, service.detail(party.id, null).participantCount)
         assertEquals("APPROVED", service.detail(party.id, null).members.single().status)
     }
+
+    @Test
+    fun `browse filters apply before pagination and full parties are excluded when requested`() {
+        val suffix = UUID.randomUUID().toString().take(8)
+        val host = users.save(User("filter_host_$suffix"))
+        val guest = users.save(User("filter_guest_$suffix"))
+        val soon = OffsetDateTime.now(ZoneOffset.UTC).plusDays(1)
+        fun create(category: String, startsAt: OffsetDateTime) = service.create(host.id,
+            CreatePartyRequest("filter_$suffix", "", category, "테스트 장소", "서울시 테스트로 1", 37.48, 126.95, startsAt, 2))
+        val bowling = create("BOWLING", soon)
+        val cafe = create("CAFE", soon.plusHours(1))
+        val later = create("CAFE", soon.plusDays(3))
+
+        assertEquals(listOf(cafe.id, later.id), service.list(10, suffix, category = "CAFE").map { it.id })
+        assertEquals(listOf(bowling.id, cafe.id), service.list(10, suffix, startsBefore = soon.plusDays(1)).map { it.id })
+        assertEquals(listOf(cafe.id), service.list(1, suffix, category = "CAFE", page = 0).map { it.id })
+        assertEquals(listOf(later.id), service.list(1, suffix, category = "CAFE", page = 1).map { it.id })
+
+        val pending = service.join(guest.id, cafe.id).members.single()
+        assertTrue(service.list(10, suffix, availableOnly = true).any { it.id == cafe.id })
+        service.decide(host.id, cafe.id, pending.id, true)
+        assertEquals(listOf(later.id), service.list(10, suffix, category = "CAFE", availableOnly = true).map { it.id })
+        assertEquals(listOf(cafe.id, later.id), service.list(10, suffix, category = "CAFE").map { it.id })
+    }
 }

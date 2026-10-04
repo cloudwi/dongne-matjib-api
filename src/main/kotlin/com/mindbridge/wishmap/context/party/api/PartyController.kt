@@ -8,12 +8,21 @@ import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
 import org.springframework.security.core.annotation.AuthenticationPrincipal
 import org.springframework.web.bind.annotation.*
+import org.springframework.format.annotation.DateTimeFormat
+import java.time.OffsetDateTime
 
 @RestController
 @RequestMapping("/api/v1/parties")
 class PartyController(private val service: PartyService) {
     @GetMapping
-    fun list(@RequestParam(defaultValue = "50") limit: Int, @RequestParam(required = false) query: String?): List<PartyResponse> = service.list(limit, query)
+    fun list(
+        @RequestParam(defaultValue = "50") limit: Int,
+        @RequestParam(required = false) query: String?,
+        @RequestParam(required = false) category: String?,
+        @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) startsBefore: OffsetDateTime?,
+        @RequestParam(defaultValue = "false") availableOnly: Boolean,
+        @RequestParam(defaultValue = "0") page: Int
+    ): List<PartyResponse> = service.list(limit, query, category, startsBefore, availableOnly, page)
 
     @GetMapping("/{id}")
     fun detail(@PathVariable id: Long, @AuthenticationPrincipal user: UserPrincipal?): PartyResponse = service.detail(id, user?.id)
