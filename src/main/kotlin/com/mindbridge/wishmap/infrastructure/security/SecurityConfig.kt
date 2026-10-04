@@ -34,13 +34,14 @@ class SecurityConfig(
                     .requestMatchers(HttpMethod.PATCH, "/api/v1/auth/**").authenticated()
 
                     // 공개 조회 API
+                    .requestMatchers(HttpMethod.GET, "/api/v1/parties/mine").authenticated()
                     .requestMatchers(HttpMethod.GET, "/api/v1/parties", "/api/v1/parties/{id}").permitAll()
                     .requestMatchers(HttpMethod.GET, "/api/v1/search/**").permitAll()
                     .requestMatchers(HttpMethod.GET, "/privacy.html", "/account-deletion.html").permitAll()
 
                     // 인프라 / 개발 도구
                     .requestMatchers("/h2-console/**").permitAll()
-                    .requestMatchers("/health", "/actuator/health").permitAll()
+                    .requestMatchers("/health", "/health/readiness", "/actuator/health").permitAll()
 
                     .anyRequest().authenticated()
             }

@@ -19,8 +19,10 @@ class SmsSender(
 ) {
     private val random = SecureRandom()
 
+    fun isConfigured() = apiKey.isNotBlank() && apiSecret.isNotBlank() && sender.matches(Regex("0[0-9]{8,10}"))
+
     fun sendCode(phone: String, code: String) {
-        if (apiKey.isBlank() || apiSecret.isBlank() || !sender.matches(Regex("0[0-9]{8,10}"))) {
+        if (!isConfigured()) {
             throw ServiceUnavailableException("문자 인증 발송 설정이 아직 완료되지 않았습니다.")
         }
         val date = Instant.now().toString()

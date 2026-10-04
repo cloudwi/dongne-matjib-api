@@ -3,6 +3,13 @@ package com.mindbridge.wishmap
 import com.mindbridge.wishmap.common.error.ForbiddenException
 import com.mindbridge.wishmap.context.identity.domain.User
 import com.mindbridge.wishmap.context.identity.domain.UserRepository
+import com.mindbridge.wishmap.context.moderation.domain.BlockedUser
+import com.mindbridge.wishmap.context.moderation.domain.BlockedUserRepository
+import com.mindbridge.wishmap.common.error.ResourceNotFoundException
+import com.mindbridge.wishmap.infrastructure.security.JwtTokenProvider
+import org.springframework.test.web.servlet.MockMvc
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import com.mindbridge.wishmap.context.party.application.CreatePartyRequest
 import com.mindbridge.wishmap.context.party.application.PartyService
 import com.mindbridge.wishmap.support.IntegrationTest
@@ -16,6 +23,50 @@ import java.util.UUID
 class PartyServiceIT : IntegrationTest() {
     @Autowired lateinit var users: UserRepository
     @Autowired lateinit var service: PartyService
+    @Autowired lateinit var blocked: BlockedUserRepository
+    @Autowired lateinit var mvc: MockMvc
+    @Autowired lateinit var tokens: JwtTokenProvider
+
+    @Test
+    fun `my parties are private and follow pending approved withdrawn and cancelled states`() {
+        val suffix = UUID.randomUUID().toString().take(8)
+        val host = users.save(User("mine_host_$suffix"))
+        val guest = users.save(User("mine_guest_$suffix"))
+        val unrelated = users.save(User("mine_other_$suffix"))
+        val party = service.create(host.id, CreatePartyRequest("내 파티 테스트", "", "CAFE", "테스트 카페",
+            "서울시 테스트로 1", 37.48, 126.95, OffsetDateTime.now(ZoneOffset.UTC).plusDays(2), 2))
+        assertEquals("HOST", service.mine(host.id).single().myStatus)
+        assertTrue(service.mine(unrelated.id).isEmpty())
+        val pending = service.join(guest.id, party.id).members.single()
+        assertEquals("PENDING", service.mine(guest.id).single().myStatus)
+        assertTrue(service.mine(guest.id).single().members.isEmpty())
+        service.decide(host.id, party.id, pending.id, true)
+        assertEquals("APPROVED", service.mine(guest.id).single().myStatus)
+        service.withdraw(guest.id, party.id)
+        assertEquals("WITHDRAWN", service.mine(guest.id).single().myStatus)
+        service.cancel(host.id, party.id)
+        assertEquals("CANCELLED", service.mine(host.id).single().status)
+        mvc.perform(get("/api/v1/parties/mine")).andExpect(status().is4xxClientError)
+        mvc.perform(get("/api/v1/parties/mine").header("Authorization", "Bearer ${tokens.generateAccessToken(guest.id)}"))
+            .andExpect(status().isOk)
+    }
+
+    @Test
+    fun `blocking hides party discovery and prevents joining or approval in either direction`() {
+        val suffix = UUID.randomUUID().toString().take(8)
+        val host = users.save(User("block_host_$suffix"))
+        val guest = users.save(User("block_guest_$suffix"))
+        val party = service.create(host.id, CreatePartyRequest("block_$suffix", "", "CAFE", "테스트 카페",
+            "서울시 테스트로 1", 37.48, 126.95, OffsetDateTime.now(ZoneOffset.UTC).plusDays(2), 2))
+        val pending = service.join(guest.id, party.id).members.single()
+        blocked.save(BlockedUser(host, guest))
+        assertTrue(service.list(10, suffix, viewerId = guest.id).isEmpty())
+        assertTrue(service.list(10, suffix).any { it.id == party.id })
+        assertThrows(ResourceNotFoundException::class.java) { service.detail(party.id, guest.id) }
+        assertThrows(ForbiddenException::class.java) { service.decide(host.id, party.id, pending.id, true) }
+        service.withdraw(guest.id, party.id)
+        assertThrows(ForbiddenException::class.java) { service.join(guest.id, party.id) }
+    }
 
     @Test
     fun `guests browse while signed in users create and join with host approval`() {

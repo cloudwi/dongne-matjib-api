@@ -21,8 +21,13 @@ class PartyController(private val service: PartyService) {
         @RequestParam(required = false) category: String?,
         @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) startsBefore: OffsetDateTime?,
         @RequestParam(defaultValue = "false") availableOnly: Boolean,
-        @RequestParam(defaultValue = "0") page: Int
-    ): List<PartyResponse> = service.list(limit, query, category, startsBefore, availableOnly, page)
+        @RequestParam(defaultValue = "0") page: Int,
+        @AuthenticationPrincipal user: UserPrincipal?
+    ): List<PartyResponse> = service.list(limit, query, category, startsBefore, availableOnly, page, user?.id)
+
+    @GetMapping("/mine")
+    fun mine(@AuthenticationPrincipal user: UserPrincipal, @RequestParam(defaultValue = "50") limit: Int,
+             @RequestParam(defaultValue = "0") page: Int): List<PartyResponse> = service.mine(user.id, limit, page)
 
     @GetMapping("/{id}")
     fun detail(@PathVariable id: Long, @AuthenticationPrincipal user: UserPrincipal?): PartyResponse = service.detail(id, user?.id)

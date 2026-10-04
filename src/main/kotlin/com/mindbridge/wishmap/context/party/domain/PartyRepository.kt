@@ -13,6 +13,9 @@ interface PartyRepository : JpaRepository<Party, Long> {
         select p from Party p
         where p.status = 'OPEN' and p.startsAt > :now and p.startsAt < :startsBefore
           and (:category = '' or p.category = :category)
+          and not exists (select b.id from BlockedUser b where
+               (b.blocker.id = :viewerId and b.blocked = p.host) or
+               (b.blocked.id = :viewerId and b.blocker = p.host))
           and (:query = '' or lower(p.title) like concat('%', :query, '%')
                or lower(p.venueName) like concat('%', :query, '%')
                or lower(p.venueAddress) like concat('%', :query, '%'))
@@ -26,8 +29,16 @@ interface PartyRepository : JpaRepository<Party, Long> {
         @Param("category") category: String,
         @Param("startsBefore") startsBefore: LocalDateTime,
         @Param("availableOnly") availableOnly: Boolean,
+        @Param("viewerId") viewerId: Long?,
         pageable: Pageable
     ): List<Party>
+
+    @Query("""
+        select p from Party p where p.host.id = :userId or exists
+          (select m.id from PartyMember m where m.party = p and m.user.id = :userId)
+        order by p.createdAt desc, p.id desc
+    """)
+    fun findMine(@Param("userId") userId: Long, pageable: Pageable): List<Party>
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select p from Party p where p.id = :id")

@@ -3,6 +3,7 @@ package com.mindbridge.wishmap.context.party.application
 import com.mindbridge.wishmap.common.error.ForbiddenException
 import com.mindbridge.wishmap.common.error.ResourceNotFoundException
 import com.mindbridge.wishmap.context.identity.domain.UserRepository
+import com.mindbridge.wishmap.context.moderation.domain.BlockedUserRepository
 import com.mindbridge.wishmap.context.notification.application.NotificationService
 import com.mindbridge.wishmap.context.notification.domain.NotificationType
 import com.mindbridge.wishmap.context.party.domain.Party
@@ -44,7 +45,8 @@ data class PartyResponse(
     val status: String,
     val hostId: Long?,
     val hostNickname: String,
-    val members: List<PartyMemberResponse>
+    val members: List<PartyMemberResponse>,
+    val myStatus: String? = null
 )
 
 @Service
@@ -52,23 +54,35 @@ class PartyService(
     private val parties: PartyRepository,
     private val members: PartyMemberRepository,
     private val users: UserRepository,
-    private val notifications: NotificationService
+    private val notifications: NotificationService,
+    private val blockedUsers: BlockedUserRepository
 ) {
     @Transactional(readOnly = true)
     fun list(limit: Int, query: String?, category: String? = null, startsBefore: OffsetDateTime? = null,
-             availableOnly: Boolean = false, page: Int = 0): List<PartyResponse> {
+             availableOnly: Boolean = false, page: Int = 0, viewerId: Long? = null): List<PartyResponse> {
         val categoryFilter = category?.trim()?.uppercase() ?: ""
         require(categoryFilter.isEmpty() || categoryFilter.matches(Regex("[A-Z_]{2,30}"))) { "활동 종류를 확인해주세요" }
         require(page in 0..10000) { "페이지 번호를 확인해주세요" }
         return parties.findUpcoming(
             LocalDateTime.now(ZoneOffset.UTC), query?.trim()?.lowercase() ?: "", categoryFilter,
             startsBefore?.withOffsetSameInstant(ZoneOffset.UTC)?.toLocalDateTime() ?: LocalDateTime.of(9999, 12, 31, 23, 59),
-            availableOnly, PageRequest.of(page, limit.coerceIn(1, 100))
-        ).map { response(it, false) }
+            availableOnly, viewerId, PageRequest.of(page, limit.coerceIn(1, 100))
+        ).map { response(it, false, viewerId) }
     }
 
     @Transactional(readOnly = true)
-    fun detail(id: Long, viewerId: Long?): PartyResponse = response(find(id), true, viewerId)
+    fun detail(id: Long, viewerId: Long?): PartyResponse {
+        val party = find(id)
+        if (viewerId != null && isBlocked(viewerId, party.host.id)) throw ResourceNotFoundException("파티를 찾을 수 없습니다")
+        return response(party, true, viewerId)
+    }
+
+    @Transactional(readOnly = true)
+    fun mine(userId: Long, limit: Int = 50, page: Int = 0): List<PartyResponse> {
+        getUser(userId)
+        require(page in 0..10000) { "페이지 번호를 확인해주세요" }
+        return parties.findMine(userId, PageRequest.of(page, limit.coerceIn(1, 100))).map { response(it, false, userId) }
+    }
 
     @Transactional
     fun create(userId: Long, request: CreatePartyRequest): PartyResponse {
@@ -97,6 +111,7 @@ class PartyService(
         val party = parties.lockById(id) ?: throw ResourceNotFoundException("파티를 찾을 수 없습니다")
         require(party.status == "OPEN" && party.startsAt.isAfter(LocalDateTime.now(ZoneOffset.UTC))) { "모집 중인 파티가 아닙니다" }
         require(party.host.id != userId) { "주최자는 이미 참가 중입니다" }
+        if (isBlocked(userId, party.host.id)) throw ForbiddenException("참가할 수 없는 파티입니다")
         require(1 + members.countByPartyIdAndStatus(id, "APPROVED") < party.capacity) { "모집 인원이 가득 찼습니다" }
         val previous = members.findByPartyIdAndUserId(id, userId)
         require(previous == null || previous.status == "WITHDRAWN" || previous.status == "REJECTED") { "이미 신청한 파티입니다" }
@@ -113,7 +128,10 @@ class PartyService(
         require(party.status == "OPEN" && party.startsAt.isAfter(LocalDateTime.now(ZoneOffset.UTC))) { "종료된 파티입니다" }
         val member = members.findById(memberId).orElseThrow { ResourceNotFoundException("신청을 찾을 수 없습니다") }
         require(member.party.id == partyId && member.status == "PENDING") { "대기 중인 신청이 아닙니다" }
-        if (approve) require(1 + members.countByPartyIdAndStatus(partyId, "APPROVED") < party.capacity) { "모집 인원이 가득 찼습니다" }
+        if (approve) {
+            if (isBlocked(hostId, member.user.id)) throw ForbiddenException("차단한 사용자와는 함께할 수 없습니다")
+            require(1 + members.countByPartyIdAndStatus(partyId, "APPROVED") < party.capacity) { "모집 인원이 가득 찼습니다" }
+        }
         member.status = if (approve) "APPROVED" else "REJECTED"
         notifications.createNotification(member.user.id, if (approve) NotificationType.PARTY_JOIN_APPROVED else NotificationType.PARTY_JOIN_REJECTED,
             if (approve) "참가 승인" else "참가 신청 결과",
@@ -150,6 +168,9 @@ class PartyService(
 
     private fun find(id: Long) = parties.findById(id).orElseThrow { ResourceNotFoundException("파티를 찾을 수 없습니다") }
 
+    private fun isBlocked(a: Long, b: Long) = blockedUsers.existsByBlockerIdAndBlockedId(a, b) ||
+        blockedUsers.existsByBlockerIdAndBlockedId(b, a)
+
     private fun response(party: Party, includeMembers: Boolean, viewerId: Long? = null): PartyResponse {
         val accepted = members.countByPartyIdAndStatus(party.id, "APPROVED").toInt()
         val memberList = if (includeMembers) members.findByPartyIdOrderByCreatedAtAsc(party.id)
@@ -160,6 +181,7 @@ class PartyService(
         return PartyResponse(party.id, party.title, party.description, party.category, party.venueName,
             party.venueAddress, party.latitude, party.longitude, party.startsAt.toString() + "Z", party.capacity,
             accepted + 1, party.status, party.host.id,
-            party.host.nickname, memberList)
+            party.host.nickname, memberList,
+            if (viewerId == party.host.id) "HOST" else viewerId?.let { members.findByPartyIdAndUserId(party.id, it)?.status })
     }
 }
